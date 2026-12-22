@@ -1,0 +1,35 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; background: #10182e; }
+body {
+  font-family: "Trebuchet MS", Verdana, system-ui, sans-serif;
+  color: #fff7e0;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+}
+#stage { position: relative; width: min(1280px, 100%); }
+#race {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 18px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .55), 0 0 0 4px #2b3a63;
+  background: #79b657;
+}
+#banner {
+  position: absolute;
+  inset: auto 0 18% 0;
+  text-align: center;
+  font-size: clamp(28px, 5vw, 58px);
+  font-weight: 900;
+  letter-spacing: .04em;
+  text-shadow: 0 4px 0 #7a2d12, 0 10px 28px rgba(0,0,0,.6);
+  pointer-events: none;
+}
+#help {
+  margin-top: 10px;
+  text-align: center;
+  font-size: 15px;
+  color: #d9e4ff;
+}
+#help strong { color: #ffd75e; }
