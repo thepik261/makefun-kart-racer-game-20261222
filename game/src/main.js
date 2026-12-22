@@ -4,6 +4,7 @@
 
 import {
   BOOST_STRIPS, ITEM_PADS, SAMPLE_COUNT, START_INDEX, TOTAL_LAPS, pointAt,
+  sampleAt,
 } from './track.js';
 import {
   aiInput, driveKart, makeField, ordinal, placeOf, standings,
@@ -31,6 +32,8 @@ function freshState() {
     paused: false,
     ticker: null,
     camera: null,
+    wrongWayTime: 0,
+    wrongWayWarned: false,
   };
 }
 
@@ -138,6 +141,33 @@ function emitSmoke(kart, dt) {
   });
 }
 
+// Wrong-way warning: if the player sustains fast travel against the racing
+// line for over 0.7s, warn once per episode; the flag only resets once the
+// direction of travel is right again, so slowing down cannot re-trigger it.
+function checkWrongWay(dt) {
+  const player = state.karts[0];
+  if (state.phase !== 'racing' || player.finished) {
+    state.wrongWayTime = 0;
+    state.wrongWayWarned = false;
+    return;
+  }
+  const sample = sampleAt(player.sample);
+  const speed = Math.hypot(player.vx, player.vy);
+  const dot = speed > 0
+    ? (player.vx * Math.cos(sample.angle) + player.vy * Math.sin(sample.angle)) / speed
+    : 0;
+  if (dot < -0.55 && speed > 140) {
+    state.wrongWayTime += dt;
+    if (state.wrongWayTime > 0.7 && !state.wrongWayWarned) {
+      state.wrongWayWarned = true;
+      say('⚠️ WRONG WAY — turn around!');
+    }
+  } else {
+    state.wrongWayTime = 0;
+    if (dot >= -0.55) state.wrongWayWarned = false;
+  }
+}
+
 function stepRace(dt) {
   state.time += dt;
   for (const pad of ITEM_PADS) if (pad.taken > 0) pad.taken -= dt;
@@ -211,6 +241,7 @@ function stepRace(dt) {
     if (!kart.finished) checkPadsAndStrips(kart);
   }
 
+  checkWrongWay(dt);
   bumpKarts(dt);
   updateWorldItems(state.world, state.karts, dt, onHit);
   audio.engine(Math.min(1, player.speed / 520), player.drift > 0);
