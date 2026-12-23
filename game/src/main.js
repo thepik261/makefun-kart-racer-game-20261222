@@ -34,6 +34,11 @@ function freshState() {
     camera: null,
     wrongWayTime: 0,
     wrongWayWarned: false,
+    offTrackTime: 0,
+    offTrackWarned: false,
+    lapStartedAt: 0,
+    lastLapSplit: 0,
+    shake: 0,
   };
 }
 
@@ -168,6 +173,35 @@ function checkWrongWay(dt) {
   }
 }
 
+// Off-track feedback: grass is slow, and the player should feel and read
+// that at once — a rumble shake at speed plus one clear hint per excursion
+// (the bamboo dirt cut is legal and never warns).
+function checkOffTrack(dt, surface) {
+  const player = state.karts[0];
+  if (state.phase !== 'racing' || player.finished) {
+    state.offTrackTime = 0;
+    state.offTrackWarned = false;
+    return;
+  }
+  if (surface === 'grass') {
+    state.offTrackTime += dt;
+    if (player.speed > 170) state.shake = Math.max(state.shake, 3.2);
+    if (state.offTrackTime > 0.9 && !state.offTrackWarned) {
+      state.offTrackWarned = true;
+      say('🌿 Off track — grass is slow! R resets');
+    }
+  } else {
+    state.offTrackTime = 0;
+    state.offTrackWarned = false;
+  }
+}
+
+function formatSplit(seconds) {
+  const m = Math.floor(seconds / 60);
+  const s = seconds - m * 60;
+  return `${m}:${s.toFixed(2).padStart(5, '0')}`;
+}
+
 function stepRace(dt) {
   state.time += dt;
   for (const pad of ITEM_PADS) if (pad.taken > 0) pad.taken -= dt;
@@ -204,18 +238,19 @@ function stepRace(dt) {
     if (kart.isPlayer && state.phase === 'racing' && !kart.finished) {
       input = playerInput();
     } else {
-      input = aiInput(kart, player.progress, state.time);
+      input = aiInput(kart, player.progress, state.time, state.world.slicks);
       // Rivals spend items with intent: rockets at once, slicks when chased.
       if (kart.item && kart.itemRoll <= 0 && Math.random() < dt * 0.55) {
         tryUseItem(kart);
       }
     }
     const surface = surfaceAt(kart);
+    if (kart.isPlayer) checkOffTrack(dt, surface);
     const wasDrifting = kart.drift > 0;
     driveKart(kart, input, dt, surface);
     if (kart.isPlayer && wasDrifting && kart.drift === 0 && kart.boost > 0) {
-      audio.boost();
-      say('🔥 Drift boost!');
+      audio.boost(kart.lastDriftTier);
+      say(kart.lastDriftTier >= 2 ? '🔥🔥 SUPER drift boost!' : '🔥 Mini drift boost!');
     }
     emitSmoke(kart, dt);
     const prevLap = kart.lap;
@@ -233,9 +268,14 @@ function stepRace(dt) {
         }
       } else if (kart.isPlayer) {
         audio.lap();
+        // Show the split for the lap just completed, so a clean drift line
+        // (or a chili spin) is visible in the clock, not just the place.
+        state.lastLapSplit = state.raceTime - state.lapStartedAt;
+        state.lapStartedAt = state.raceTime;
+        const split = ` · last lap ${formatSplit(state.lastLapSplit)}`;
         say(kart.lap === TOTAL_LAPS
-          ? `🔔 FINAL LAP — you are ${ordinal(placeOf(state.karts, kart))}!`
-          : `Lap ${kart.lap} of ${TOTAL_LAPS} — ${ordinal(placeOf(state.karts, kart))}`);
+          ? `🔔 FINAL LAP — you are ${ordinal(placeOf(state.karts, kart))}!${split}`
+          : `Lap ${kart.lap} of ${TOTAL_LAPS} — ${ordinal(placeOf(state.karts, kart))}${split}`);
       }
     }
     if (!kart.finished) checkPadsAndStrips(kart);
@@ -259,6 +299,14 @@ function updateCamera(dt) {
   const k = Math.min(1, dt * 5.2);
   state.camera.x += (targetX - state.camera.x) * k;
   state.camera.y += (targetY - state.camera.y) * k;
+  // Off-track rumble: a decaying jitter layered on the smoothed camera.
+  if (state.shake > 0.05) {
+    state.camera.x += (Math.random() - 0.5) * state.shake * 2;
+    state.camera.y += (Math.random() - 0.5) * state.shake * 2;
+    state.shake *= Math.pow(0.001, dt);
+  } else {
+    state.shake = 0;
+  }
 }
 
 window.addEventListener('keydown', (event) => {

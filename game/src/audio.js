@@ -61,8 +61,15 @@ export function makeAudio() {
       tone(660, 0.12, 'triangle', 0.18);
       tone(990, 0.16, 'triangle', 0.18, null, 0.09);
     },
-    boost() {
-      tone(240, 0.42, 'sawtooth', 0.12, 880);
+    // A super drift-boost (tier 2) whooshes higher and longer than a mini,
+    // so the payout tier is audible without looking at the meter.
+    boost(tier = 1) {
+      if (tier >= 2) {
+        tone(240, 0.6, 'sawtooth', 0.13, 1320);
+        tone(480, 0.5, 'triangle', 0.1, 1760, 0.05);
+      } else {
+        tone(240, 0.42, 'sawtooth', 0.12, 880);
+      }
     },
     rocket() {
       tone(1200, 0.5, 'sawtooth', 0.08, 300);

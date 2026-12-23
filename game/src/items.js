@@ -67,18 +67,26 @@ export function burst(world, x, y, color, count = 22) {
 }
 
 // One hit spins a kart exactly once — unless a shield or star eats it.
+// After a spin the kart keeps a short hit-grace through its recovery, so a
+// rocket and a slick (or a star kart's repeated bumps) cannot chain-spin
+// the same kart before its driver has control again.
+export const HIT_GRACE_SECONDS = 2.2;
+
 export function applyHit(world, kart, source) {
-  if (kart.finished || kart.spin > 0) return 'immune';
+  if (kart.finished || kart.spin > 0 || kart.hitGrace > 0) return 'immune';
   if (kart.star > 0) return 'star';
   if (kart.shield > 0) {
     kart.shield = 0;
+    kart.hitGrace = Math.max(kart.hitGrace, 0.8);
     burst(world, kart.x, kart.y, '#ffd75e', 26);
     return 'shielded';
   }
   kart.spin = 1.15;
+  kart.hitGrace = HIT_GRACE_SECONDS;
   kart.boost = 0;
   kart.drift = 0;
   kart.driftCharge = 0;
+  kart.driftTier = 0;
   burst(world, kart.x, kart.y, source === 'rocket' ? '#ff8a3d' : '#e63b2e', 30);
   return 'spun';
 }
@@ -97,6 +105,10 @@ export function updateWorldItems(world, karts, dt, onHit) {
     rocket.y += Math.sin(rocket.angle) * rocket.speed * dt;
     for (const kart of karts) {
       if (kart === rocket.owner || rocket.life <= 0) continue;
+      // A rocket sails past a comet-star or still-recovering kart instead of
+      // being wasted on a target it cannot affect; it may still find the
+      // next kart up the road.
+      if (kart.star > 0 || kart.hitGrace > 0 || kart.finished) continue;
       if (Math.hypot(kart.x - rocket.x, kart.y - rocket.y) < 34) {
         onHit(kart, 'rocket', rocket.owner);
         rocket.life = 0;
@@ -110,7 +122,11 @@ export function updateWorldItems(world, karts, dt, onHit) {
     slick.life -= dt;
     if (slick.age < 0.8) continue;
     for (const kart of karts) {
-      if (kart === slick.owner || slick.life <= 0) continue;
+      // The dropper is safe only while the slick is fresh; once it has sat
+      // for a few seconds it is a hazard to everyone, owner included, so
+      // lapping back into your own chili is a real (and funny) risk.
+      if (kart === slick.owner && slick.age < 3) continue;
+      if (slick.life <= 0) continue;
       if (Math.hypot(kart.x - slick.x, kart.y - slick.y) < 30) {
         onHit(kart, 'slick', slick.owner);
         slick.life = 0;

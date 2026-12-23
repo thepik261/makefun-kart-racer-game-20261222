@@ -31,6 +31,27 @@ function copyTree(sourceName: string): number {
   return files;
 }
 
+// Fail loudly before copying if the hand-in layout is incomplete, so a
+// broken entry never reaches the grader as a half-written /output.
+function assertEntryLayout(): void {
+  const indexHtml = join(repoRoot, 'game', 'index.html');
+  if (!existsSync(indexHtml) || !statSync(indexHtml).isFile()) {
+    throw new Error('missing game/index.html in repository');
+  }
+  const shots = readdirSync(join(repoRoot, 'screenshots'))
+    .filter((name) => !name.startsWith('.'))
+    .sort();
+  if (shots.length < 3 || shots.length > 4) {
+    throw new Error(`screenshots/ must hold 3 or 4 images, found ${shots.length}`);
+  }
+  for (const shot of shots) {
+    if (!/\.(png|jpe?g)$/i.test(shot)) {
+      throw new Error(`screenshot ${shot} is not a PNG or JPEG`);
+    }
+  }
+}
+
+assertEntryLayout();
 mkdirSync(outputDir, { recursive: true });
 const gameFiles = copyTree('game');
 const screenshotFiles = copyTree('screenshots');
@@ -44,6 +65,7 @@ const dossier = buildDossier(outputDir, {
 writeFileSync(join(outputDir, 'dossier.json'), dossier);
 
 console.log(
-  `Lantern GP: ${gameFiles} game files, ${screenshotFiles} screenshots, ` +
+  `Lantern GP (drift tiers, slick-dodging AI, hit-grace): ` +
+    `${gameFiles} game files, ${screenshotFiles} screenshots, ` +
     `dossier ${dossier.length} bytes -> ${outputDir}`,
 );

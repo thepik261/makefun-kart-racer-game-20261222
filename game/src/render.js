@@ -476,6 +476,29 @@ function drawMinimap(ctx, state) {
   ctx.strokeStyle = '#454b57';
   ctx.lineWidth = 5;
   ctx.stroke();
+  // The bamboo shortcut and the start/finish line, so the minimap teaches
+  // the cut instead of hiding it.
+  ctx.beginPath();
+  for (let i = 0; i <= 16; i += 1) {
+    const p = shortcutPoint(i / 16);
+    const x = cx + p.x * scale;
+    const y = cy + p.y * scale;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.strokeStyle = '#c9a35f';
+  ctx.lineWidth = 3.5;
+  ctx.setLineDash([4, 3]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  const start = SAMPLES[START_INDEX];
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = '#14161c';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.arc(cx + start.x * scale, cy + start.y * scale, 4.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
   for (const kart of state.karts) {
     ctx.fillStyle = kart.colors.body;
     ctx.strokeStyle = '#ffffff';
@@ -537,19 +560,28 @@ function drawHud(ctx, state) {
     ctx.fillText('?  grab a box', VIEW_W - 264, 96);
   }
 
-  // Drift charge meter under the player block.
+  // Drift charge meter under the player block, with both boost tiers
+  // ticked and labelled: blue charging, orange mini ready, magenta super.
   if (player.drift > 0 || player.boost > 0) {
     panel(ctx, 18, 140, 356, 44, 0.66);
-    ctx.fillStyle = '#d9e4ff';
+    const tier = player.driftTier || 0;
+    ctx.fillStyle = tier >= 2 ? '#ff7ae0' : tier === 1 ? '#ffb740' : '#d9e4ff';
     ctx.font = '800 15px Trebuchet MS, sans-serif';
-    ctx.fillText(player.boost > 0 ? 'BOOST!' : 'DRIFT', 38, 168);
+    ctx.fillText(
+      player.boost > 0 ? 'BOOST!' : tier >= 2 ? 'SUPER!' : tier === 1 ? 'MINI!' : 'DRIFT',
+      38, 168);
     ctx.fillStyle = 'rgba(255,255,255,0.22)';
     roundRect(ctx, 112, 152, 238, 16, 8);
     ctx.fill();
-    const fill = player.boost > 0 ? 1 : Math.min(1, player.driftCharge / 0.9);
-    ctx.fillStyle = fill >= 0.62 ? '#ffb740' : '#4cc9ff';
-    roundRect(ctx, 112, 152, 238 * fill, 16, 8);
+    const fill = player.boost > 0 ? 1 : Math.min(1, player.driftCharge / 1.15);
+    ctx.fillStyle = tier >= 2 ? '#ff7ae0' : tier === 1 ? '#ffb740' : '#4cc9ff';
+    roundRect(ctx, 112, 152, Math.max(10, 238 * fill), 16, 8);
     ctx.fill();
+    // Tier ticks at the mini (0.55s) and super (1.15s) charge thresholds.
+    ctx.fillStyle = 'rgba(13,19,36,0.85)';
+    for (const at of [0.55 / 1.15, 1]) {
+      ctx.fillRect(112 + 238 * at - 1.5, 150, 3, 20);
+    }
   }
 
   // Standings tower, left edge.

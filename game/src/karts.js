@@ -35,8 +35,8 @@ export function makeKart(index) {
     lap: 1,
     finished: false,
     finishTime: 0,
-    drift: 0, driftCharge: 0, driftDir: 0,
-    boost: 0, spin: 0, shield: 0, star: 0,
+    drift: 0, driftCharge: 0, driftDir: 0, driftTier: 0, lastDriftTier: 0,
+    boost: 0, spin: 0, hitGrace: 0, shield: 0, star: 0,
     item: null, itemRoll: 0,
     lane: (col === 0 ? -1 : 1) * (18 + row * 7),
     wobble: index * 1.7,
@@ -72,7 +72,24 @@ export function trackProgress(kart) {
   return near.distance;
 }
 
+// Drift boost tiers: a held drift pays out in two readable steps, so the
+// player chooses between cashing a mini-boost early or risking the corner
+// for the longer super-boost. Render and audio key off the same tier.
+export const DRIFT_TIERS = [
+  { charge: 0.55, boost: 0.75, label: 'MINI' },
+  { charge: 1.15, boost: 1.35, label: 'SUPER' },
+];
+
+export function driftTierFor(charge) {
+  let tier = 0;
+  for (let i = 0; i < DRIFT_TIERS.length; i += 1) {
+    if (charge >= DRIFT_TIERS[i].charge) tier = i + 1;
+  }
+  return tier;
+}
+
 export function driveKart(kart, input, dt, surface) {
+  if (kart.hitGrace > 0) kart.hitGrace -= dt;
   if (kart.spin > 0) {
     kart.spin -= dt;
     kart.angle += dt * 11;
@@ -94,23 +111,37 @@ export function driveKart(kart, input, dt, surface) {
   const wantDrift = input.drift && input.steer !== 0 && forwardSpeed > 190;
   if (wantDrift && kart.drift === 0) {
     kart.drift = 1;
-    kart.driftDir = input.steer;
+    kart.driftDir = Math.sign(input.steer);
     kart.driftCharge = 0;
+    kart.driftTier = 0;
   }
   if (kart.drift > 0) {
     if (!input.drift || forwardSpeed < 120) {
-      if (kart.driftCharge > 0.55) kart.boost = Math.max(kart.boost, 0.65 + kart.driftCharge * 0.35);
+      const tier = driftTierFor(kart.driftCharge);
+      kart.lastDriftTier = tier;
+      if (tier > 0) kart.boost = Math.max(kart.boost, DRIFT_TIERS[tier - 1].boost);
       kart.drift = 0;
       kart.driftCharge = 0;
+      kart.driftTier = 0;
     } else {
-      kart.driftCharge = Math.min(1.6, kart.driftCharge + dt);
+      // Charge a touch faster on tarmac than on dirt/grass, so the racing
+      // line, not a grass cut, is where a super-boost is earned.
+      const chargeRate = surface === 'road' ? 1 : surface === 'dirt' ? 0.8 : 0.55;
+      kart.driftCharge = Math.min(1.6, kart.driftCharge + dt * chargeRate);
+      kart.driftTier = driftTierFor(kart.driftCharge);
     }
   }
 
-  const steerRate = kart.drift > 0 ? 2.55 : 2.05;
+  // Counter-steering while drifting holds a wider, safer line; steering
+  // into the drift tightens it. That intent is the skill of the hairpin.
+  let steerRate = 2.05;
+  if (kart.drift > 0) {
+    const into = Math.sign(input.steer) === kart.driftDir;
+    steerRate = into ? 2.7 : 1.55;
+  }
   const speedFactor = Math.min(1, Math.abs(forwardSpeed) / 150);
   kart.angle += input.steer * steerRate * speedFactor * dt *
-    (forwardSpeed < 0 ? -1 : 1) * (kart.drift > 0 ? 1 : 1);
+    (forwardSpeed < 0 ? -1 : 1);
 
   if (input.throttle > 0 && forwardSpeed < topSpeed) {
     kart.vx += Math.cos(kart.angle) * ACCEL * input.throttle * dt;
@@ -154,13 +185,43 @@ export function driveKart(kart, input, dt, surface) {
 }
 
 // Rival AI: aim at a point ahead on the racing line, brake for curvature,
-// drift the hairpin, and rubber-band gently so comebacks stay possible.
-export function aiInput(kart, playerProgress, time) {
+// drift the hairpin, swerve around chili slicks it can see, and rubber-band
+// gently so comebacks stay possible. The band is deliberately asymmetric
+// and capped: a rival far behind gets at most +6% pace, one far ahead
+// eases off by at most 3.5%, and neither applies inside a close fight
+// (|gap| under ~15 samples) so a duel is settled by driving, not the band.
+export function rubberBandPace(gap) {
+  const CLOSE = 15;
+  if (Math.abs(gap) <= CLOSE) return 0;
+  const beyond = Math.abs(gap) - CLOSE;
+  return gap > 0
+    ? Math.min(0.06, beyond / 3200)
+    : -Math.min(0.035, beyond / 4200);
+}
+
+export function aiInput(kart, playerProgress, time, hazards = []) {
   const gap = playerProgress - kart.progress;
-  const rubber = Math.max(-0.045, Math.min(0.07, gap / 2600));
+  const rubber = rubberBandPace(gap);
   const lookAhead = 26 + kart.speed * 0.055;
   const laneWave = Math.sin(time * 0.35 + kart.wobble) * 26;
-  const target = pointAt(kart.sample + lookAhead, kart.lane + laneWave);
+  let lane = kart.lane + laneWave;
+  // Slick avoidance: if a mature slick sits ahead within a kart length or
+  // two, shift the target lane to the other side of it. Skill gates how
+  // early a rival reacts, so the back of the field still gets caught out.
+  for (const slick of hazards) {
+    if (slick.age < 0.8 || slick.owner === kart) continue;
+    const dx = slick.x - kart.x;
+    const dy = slick.y - kart.y;
+    const aheadDist = dx * Math.cos(kart.angle) + dy * Math.sin(kart.angle);
+    const sideDist = -dx * Math.sin(kart.angle) + dy * Math.cos(kart.angle);
+    const reactRange = 90 + kart.skill * 130;
+    if (aheadDist > 10 && aheadDist < reactRange && Math.abs(sideDist) < 46) {
+      lane += sideDist >= 0 ? -64 : 64;
+      break;
+    }
+  }
+  lane = Math.max(-72, Math.min(72, lane));
+  const target = pointAt(kart.sample + lookAhead, lane);
   let diff = Math.atan2(target.y - kart.y, target.x - kart.x) - kart.angle;
   while (diff > Math.PI) diff -= Math.PI * 2;
   while (diff < -Math.PI) diff += Math.PI * 2;
